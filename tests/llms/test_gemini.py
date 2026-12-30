@@ -120,6 +120,46 @@ def test_generate_response_with_tools(mock_gemini_client: Mock):
     assert response["tool_calls"][0]["arguments"] == {"data": "Today is a sunny day."}
 
 
+def test_reformat_tools_preserves_parameter_named_additional_properties(mock_gemini_client: Mock):
+    params = {
+        "type": "object",
+        "properties": {"additionalProperties": {"type": "boolean"}},
+        "required": ["additionalProperties"],
+        "additionalProperties": False,
+        "default": {"additionalProperties": True},
+    }
+    tools = [{"type": "function", "function": {"name": "configure_schema", "parameters": params}}]
+
+    schema = GeminiLLM()._reformat_tools(tools)[0].function_declarations[0].parameters
+
+    assert schema.required == ["additionalProperties"]
+    assert schema.properties["additionalProperties"].type == types.Type.BOOLEAN
+    assert schema.default == {"additionalProperties": True}
+    assert "additional_properties" not in schema.model_fields_set
+    assert params["additionalProperties"] is False
+
+
+def test_reformat_tools_strips_additional_properties_inside_any_of(mock_gemini_client: Mock):
+    branch = {
+        "type": "object",
+        "properties": {"label": {"type": "string"}},
+        "additionalProperties": False,
+    }
+    params = {
+        "type": "object",
+        "properties": {"values": {"type": "array", "items": {"anyOf": [branch, {"type": "string"}]}}},
+    }
+    tools = [{"type": "function", "function": {"name": "set_values", "parameters": params}}]
+
+    schema = GeminiLLM()._reformat_tools(tools)[0].function_declarations[0].parameters
+
+    obj, text = schema.properties["values"].items.any_of
+    assert "additional_properties" not in obj.model_fields_set
+    assert obj.properties["label"].type == types.Type.STRING
+    assert text.type == types.Type.STRING
+    assert branch["additionalProperties"] is False
+
+
 def test_parse_response_none_content_no_tools(mock_gemini_client: Mock):
     """Gemini can return content=None when response is blocked by safety filters."""
     config = BaseLlmConfig(model="gemini-2.0-flash", temperature=0.7, max_tokens=100, top_p=1.0)

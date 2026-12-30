@@ -125,28 +125,32 @@ class GeminiLLM(LLMBase):
             list: The list of tools in the required format.
         """
 
-        def remove_additional_properties(data):
-            """Recursively removes 'additionalProperties' from nested dictionaries."""
-            if isinstance(data, dict):
-                filtered_dict = {
-                    key: remove_additional_properties(value)
-                    for key, value in data.items()
-                    if not (key == "additionalProperties")
-                }
-                return filtered_dict
-            else:
-                return data
+        def clean_schema(schema):
+            """Strip the additionalProperties keyword without changing names or literal values."""
+            if not isinstance(schema, dict):
+                return schema
+
+            cleaned = {}
+            for key, value in schema.items():
+                if key == "additionalProperties":
+                    continue
+                if key in ("properties", "defs") and isinstance(value, dict):
+                    value = {name: clean_schema(child) for name, child in value.items()}
+                elif key == "items":
+                    value = clean_schema(value)
+                elif key in ("anyOf", "any_of") and isinstance(value, list):
+                    value = [clean_schema(branch) for branch in value]
+                cleaned[key] = value
+            return cleaned
 
         if tools:
             function_declarations = []
             for tool in tools:
-                func = tool["function"].copy()
-                cleaned_func = remove_additional_properties(func)
-
+                func = tool["function"]
                 function_declaration = types.FunctionDeclaration(
-                    name=cleaned_func["name"],
-                    description=cleaned_func.get("description", ""),
-                    parameters=cleaned_func.get("parameters", {}),
+                    name=func["name"],
+                    description=func.get("description", ""),
+                    parameters=clean_schema(func.get("parameters", {})),
                 )
                 function_declarations.append(function_declaration)
 
